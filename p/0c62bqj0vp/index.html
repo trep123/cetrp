@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mindmap="static">
+<head>
+<meta charset="UTF-8">
+<script src="/protect.js?v=20261013b"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI底层推理 | AI - 林的博客 · Cetrp 的技术笔记</title>
+<meta name="description" content="从 Softmax、向量与矩阵、概率与导数入手，用 NumPy 手写前向传播、反向传播与梯度下降，再讲 Transformer、Self-Attention、多头注意力、位置编码、MoE 与 KV Cache。分类：AI。">
+<meta name="keywords" content="AI,Softmax,Transformer,深度学习">
+<link rel="canonical" href="https://0x-z.cn/p/0c62bqj0vp/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="AI底层推理">
+<meta property="og:description" content="从 Softmax、向量与矩阵、概率与导数入手，用 NumPy 手写前向传播、反向传播与梯度下降，再讲 Transformer、Self-Attention、多头注意力、位置编码、MoE 与 KV Cache。分类：AI。">
+<meta property="og:url" content="https://0x-z.cn/p/0c62bqj0vp/">
+<meta property="og:site_name" content="林的博客">
+<link rel="icon" href="/img/Cetrp.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"AI底层推理","description":"从 Softmax、向量与矩阵、概率与导数入手，用 NumPy 手写前向传播、反向传播与梯度下降，再讲 Transformer、Self-Attention、多头注意力、位置编码、MoE 与 KV Cache。分类：AI。","url":"https://0x-z.cn/p/0c62bqj0vp/","author":{"@type":"Person","name":"Cetrp"},"datePublished":"2026-12-17","dateModified":"2026-12-17","keywords":"AI,Softmax,Transformer,深度学习"}</script>
+<style>body{margin:0;background:#f7f7f9;color:#222;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:860px;margin:0 auto;padding:24px 18px 60px}header a{color:#555;text-decoration:none}.top{display:flex;justify-content:space-between;gap:12px;font-size:14px;margin-bottom:18px}
+article{background:#fff;border-radius:12px;padding:26px 24px;box-shadow:0 2px 12px rgba(0,0,0,.06)}h1{font-size:1.7em;line-height:1.35;margin:0 0 8px}
+.meta{color:#888;font-size:14px;margin-bottom:22px}.meta span{margin-right:12px}.meta .mm-toggle a{color:#2563eb;text-decoration:none}img{max-width:100%;height:auto}pre{background:#1e1e22;color:#eee;padding:14px;border-radius:8px;overflow:auto;font-size:14px}
+code{font-family:Consolas,Menlo,monospace}:not(pre)>code{background:#f0f0f3;padding:1px 5px;border-radius:4px}table{border-collapse:collapse;display:block;overflow:auto;max-width:100%}
+th,td{border:1px solid #ddd;padding:6px 10px}blockquote{margin:0;padding:4px 14px;border-left:4px solid #c9c9d1;color:#555}a{color:#2563eb}.btn{display:inline-block;margin-top:26px;padding:8px 16px;border-radius:8px;background:#2b2b2d;color:#fff;text-decoration:none}
+footer{color:#999;font-size:13px;text-align:center;margin-top:28px}</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top"><a href="/">← 林的博客</a><a href="/#/p/0c62bqj0vp">在博客中阅读</a></header>
+<article>
+<h1>AI底层推理</h1>
+<div class="meta"><span>2026-12-17</span><span>AI</span></div>
+<div id="postBody"><h2>Softmax</h2>
+<p>把模型输出的一堆分数，转换成总和为 1 的概率</p>
+<p>公式</p>
+<p><img src="/img/ai/1797328227524-c2883e76-b27b-4868-be13-7e2f1fc8e17c.png" alt=""></p>
+<h3>自然数e介绍</h3>
+<p>先说明e是怎么来的</p>
+<p>e约等于2.71828</p>
+<p>为什么约等于2.71828，e其实是连续复利案例如下：</p>
+<pre><code class="language-python">比如手上有1元我存进银行利息是百分之百那就是
+1×(1+100%)=2
+一年就可以有2元。但是我这样存了半年在取出来在存
+1×(1+50%)=1.5
+这个是我存半年在拿出来的钱等于1.5
+
+然后我刚取出来在存进去
+1.5×(1+50%)=2.25
+然后我刚取出来在存进去，到了一年叫可以得到2.25赚了0.25元
+
+要是我每天都取和存，一年的钱就可以变成等于2.714567
+
+要是我每分钟都取存，一年的钱就可以变成等于2.718279
+
+每秒呢，每毫秒呢他就会约等于2.71828就是e
+</code></pre>
+<h3>第一步：对每个分数做 e 的指数</h3>
+<p>假设：</p>
+<pre><code class="language-python">苹果 = 2.5
+香蕉 = 1.8
+牛奶 = 0.3
+</code></pre>
+<p>计算：</p>
+<pre><code class="language-python">e²·⁵ ≈ 12.18
+e¹·⁸ ≈ 6.05
+e⁰·³ ≈ 1.35
+</code></pre>
+<h3>第二步：全部加起来</h3>
+<pre><code class="language-python">12.18 + 6.05 + 1.35
+= 19.58
+</code></pre>
+<h3>第三步：每个数字除以总和</h3>
+<pre><code class="language-python">苹果：
+
+12.18 / 19.58
+≈ 0.622
+香蕉：
+
+6.05 / 19.58
+≈ 0.309
+牛奶：
+
+1.35 / 19.58
+≈ 0.069
+</code></pre>
+<p>所以：</p>
+<pre><code class="language-python">苹果 → 62.2%
+香蕉 → 30.9%
+牛奶 → 6.9%
+</code></pre>
+<p>加起来：</p>
+<pre><code class="language-python">62.2% + 30.9% + 6.9%
+= 100%
+</code></pre>
+<h3>python代码实现</h3>
+<p>用python代码算，使用numpy，这个库是专门做做科学计算和数值计算的库</p>
+<pre><code class="language-python">import numpy as np
+# exp方法就是e的意思 exp(多少次方)=e多少次方
+print(np.exp(np.array([&quot;1&quot;])))
+</code></pre>
+<p>运行结果</p>
+<p><img src="/img/ai/1797328227519-ef80d171-2bd4-46f2-9a8c-6520dca81b1a.png" alt=""></p>
+<p>全部代码演示看一下</p>
+<pre><code class="language-python">import numpy as np
+
+logits = np.array([
+    2.5,   # 苹果
+    1.8,   # 香蕉
+    0.3    # 牛奶
+])
+
+exp_logits = np.exp(logits)
+
+probabilities = exp_logits / np.sum(exp_logits)
+
+print(probabilities)
+print(&quot;概率总和：&quot;, np.sum(probabilities))
+</code></pre>
+<p>np.sum(x) 意思是叫全部内容加起来比如np.sum([1,2,3]) = 6</p>
+<p><img src="/img/ai/1797328227508-5812c607-8e6a-46e0-aa69-42de80f2f604.png" alt=""></p>
+<h2>模型训练概念</h2>
+<p>大概推算核心逻辑如下：</p>
+<pre><code class="language-python">训练数据：
+
+我喜欢吃苹果
+我喜欢吃香蕉
+我喜欢喝牛奶
+小明喜欢吃苹果
+小明喜欢喝牛奶
+
+输入“我”的时候，通过上面的训练数据可以推算出来喜欢次数比较多。那么训练出来的结果喜欢分数比较高
+</code></pre>
+<p>Transformer框架里面增加了注意力计算灵活性比较上面这个单一的推理更灵活</p>
+<h3>向量（Vector）</h3>
+<p>向量就是一组有顺序的数字</p>
+<p>例如：</p>
+<p> vector = [0.12, -0.05, 0.08]</p>
+<p>这里有 3 个数字，因此它是一个 3 维向量，在 AI 中，向量可以用来表示一个Token、一个词语或一段文本的特征</p>
+<p>为什么要用到这个东西，在Transformer中，Embedding 会把 Token ID 转换成向量</p>
+<pre><code class="language-python">word = &quot;我&quot; # 变成如下
+embedding = [0.12, -0.05, 0.08]
+</code></pre>
+<p>这个我就是对应的[0.12, -0.05, 0.08]</p>
+<p>注意：这些数字在刚初始化时可能是随机的，经过训练后才逐渐形成有助于模型任务的表示</p>
+<p>如果有疑问，为什么他叫三列。这个列数可以自己改作用代表每个Token对应的向量有 3 个数字</p>
+<p>然后是[0.12, -0.05, 0.08,....768]那么那么每个Token对应的向量就有768个数字</p>
+<p>这个代码怎么实现呢</p>
+<pre><code class="language-python">import numpy as np
+
+# 假设词表有 8 个 Token
+vocab_size = 8
+
+# 每个 Token 用 3 个数字表示
+embedding_dim = 3
+
+# 创建 Embedding 矩阵
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+)
+
+# 假设 Token ID 为 4
+token_id = 4
+
+# 根据 Token ID 查找对应的向量
+word_vector = embedding[token_id]
+
+print(word_vector)
+</code></pre>
+<p>运行结果</p>
+<p> [-0.25  0.63  0.18]</p>
+<h3>矩阵（Matrix）</h3>
+<p>矩阵就是按照行和列排列的数字表格</p>
+<pre><code class="language-plain">W = [
+     [0.1, 0.2, 0.3],
+     [0.4, 0.5, 0.6],
+     [0.7, 0.8, 0.9]
+ ]
+</code></pre>
+<p>矩阵在AI中有什么作用：神经网络会使用矩阵进行计算和转换</p>
+<p>代码演示怎么生成这个东西</p>
+<pre><code class="language-python">import numpy as np
+
+# 每个词用多少个数字表示（词向量维度）
+embedding_dim = 3
+
+# 词表大小，也就是一共有多少个词
+vocab_size = 8
+
+# 这个代码意思就是生成随机数，格式3，8然后x0.1
+W = np.random.randn(
+    embedding_dim,
+    vocab_size
+) * 0.1
+</code></pre>
+<p>运行结果：全是随机数</p>
+<pre><code class="language-python">[[ 0.0011618  -0.14999848 -0.1130495   0.03867283 -0.06408629  0.03248721
+   -0.02269036  0.0376657 ]
+ [-0.13550451  0.10655844  0.0491369   0.11585089  0.05669823 -0.01615286
+ -0.19053511 -0.13667102]
+ [ 0.01004347 -0.09739283  0.02386457 -0.16715773  0.04760262 -0.04575024
+ -0.1340212   0.0902434 ]]
+</code></pre>
+<p><img src="/img/ai/1797328227557-d624a4ec-7dfc-43e3-8f11-a2c3e2fcb7f5.png" alt=""></p>
+<p>要他有什么用呢？可以把3维Embedding向量转换成8个候选Token对应的预测分数</p>
+<h3>矩阵乘法</h3>
+<p>把一组输入数字，按照权重重新组合成另一组输出数字</p>
+<p>假设：</p>
+<p> input_vector = [1, 2, 3]</p>
+<p>矩阵：</p>
+<pre><code class="language-python">W = [
+    [1, 2],
+    [3, 4],
+    [5, 6]
+]
+</code></pre>
+<p>计算：</p>
+<p> result = input_vector @ W</p>
+<p>手动计算：</p>
+<pre><code class="language-python">第一个结果：
+1×1 + 2×3 + 3×5 = 22
+
+第二个结果：
+1×2 + 2×4 + 3×6 = 28
+</code></pre>
+<p>最终：</p>
+<p> result = [22, 28]</p>
+<p>做一个代码演示</p>
+<pre><code class="language-python">import numpy as np
+
+# 输入向量：3 维
+input_vector = np.array([1, 2, 3])
+
+# 权重矩阵：3 行 2 列
+W = np.array([
+    [1, 2],
+    [3, 4],
+    [5, 6]
+])
+
+# 矩阵乘法：input_vector @ W
+result = input_vector @ W
+
+print(result)
+</code></pre>
+<p>运行结果</p>
+<p><img src="/img/ai/1797328227475-13b85eb3-61b4-4185-87bd-814a69326482.png" alt=""></p>
+<h3>概率（Probability，P）</h3>
+<p>概率就是某件事情发生的可能性</p>
+<p>概率通常在0到1之间</p>
+<table>
+<thead>
+<tr>
+<th align="left"><strong>概率</strong></th>
+<th align="left"><strong>含义</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">0</td>
+<td align="left">不可能发生</td>
+</tr>
+<tr>
+<td align="left">0.1</td>
+<td align="left">10% 的可能性</td>
+</tr>
+<tr>
+<td align="left">0.5</td>
+<td align="left">50% 的可能性</td>
+</tr>
+<tr>
+<td align="left">0.9</td>
+<td align="left">90% 的可能性</td>
+</tr>
+<tr>
+<td align="left">1</td>
+<td align="left">必然发生</td>
+</tr>
+</tbody></table>
+<p>在结算公式里面会有这个p意思就是概论的意思</p>
+<p> P(喜欢)=0.9 就是这个喜欢的概论可能性是百分之90</p>
+<h3>AI 中的概率</h3>
+<p>假设输入：</p>
+<p> 我</p>
+<p>模型预测下一个 Token：</p>
+<table>
+<thead>
+<tr>
+<th align="left"><strong>候选词</strong></th>
+<th align="right"><strong>概率</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">吃</td>
+<td align="right">10%</td>
+</tr>
+<tr>
+<td align="left">喜欢</td>
+<td align="right">80%</td>
+</tr>
+<tr>
+<td align="left">喝</td>
+<td align="right">10%</td>
+</tr>
+</tbody></table>
+<p>所有候选词的概率加起来等于 100%</p>
+<p>记住：P表示概率，P(正确答案) 表示模型给正确答案分配的概率</p>
+<h3>自然对数 ln</h3>
+<p>ln 叫自然对数，是以 e 为底的对数。</p>
+<p>它和 e 的指数运算互为逆运算。</p>
+<p>例如：</p>
+<p> e^1 ≈ 2.71828</p>
+<p>反过来：</p>
+<p> ln(2.718) ≈ 1</p>
+<p>python代码演示一下</p>
+<pre><code class="language-python">import numpy as np
+
+print(np.exp(1)) # 结果等于2.718281828459045
+
+print(np.log(2.718281828459045)) # 结果等于1
+</code></pre>
+<p><img src="/img/ai/1797328229086-3fd7dccc-784c-46cc-8924-97ba5189fbe2.png" alt=""></p>
+<p>它在AI里面经常出现在交叉熵损失函数中</p>
+<p>例如：</p>
+<p> Loss = -ln(P(正确答案))</p>
+<p>假设正确答案的概率是 90%</p>
+<pre><code class="language-python">Loss = -ln(0.9)
+
+Loss ≈ 0.105
+</code></pre>
+<p>正确答案概率越高，Loss 越小</p>
+<h3>导数（Derivative）</h3>
+<p>导数可以理解为：一个数值发生微小变化时，另一个数值变化得有多快</p>
+<h3>准备训练文本</h3>
+<p>例如我们准备大量文本：</p>
+<pre><code class="language-python">我喜欢吃苹果
+我喜欢吃香蕉
+我喜欢喝牛奶
+小明喜欢吃苹果
+小明喜欢喝牛奶
+</code></pre>
+<h3>生成词表</h3>
+<p>这个术语叫 <strong>词表（Vocabulary，简称 Vocab）</strong></p>
+<p>下面的代码作用就是自动收集所有不重复的词，字可以对应词，词可以对应字 你</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+# 建立词表
+words = sorted(set(word for text in texts for word in text))
+
+word_to_id = {
+    word: i for i, word in enumerate(words)
+}
+
+id_to_word = {
+    i: word for word, i in word_to_id.items()
+}
+
+vocab_size = len(words)
+
+print(&quot;词表：&quot;)
+print(word_to_id)
+print(id_to_word)
+print(vocab_size)
+</code></pre>
+<p>运行结果</p>
+<pre><code class="language-python">词表：
+{&#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3, &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7}
+{0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;, 4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;}
+8
+</code></pre>
+<h3>构造训练样本</h3>
+<p>下面的代码有python基础的大概是可以看懂的，把5条已经分好词的句子</p>
+<p>把句子变成给前文，猜下一个词的训练样本，是语言模型训练前最常见的数据预处理步骤</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+word_to_id = {&#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3, &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7}
+
+id_to_word = {0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;, 4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;}
+
+vocab_size = 8
+
+
+training_data = []
+
+for text in texts:
+    token_ids = [word_to_id[word] for word in text]
+
+    for i in range(1, len(token_ids)):
+        x = token_ids[:i]
+        y = token_ids[i]
+
+        training_data.append((x, y))
+
+
+for x, y in training_data:
+    print(
+        [id_to_word[i] for i in x],
+        id_to_word[y]
+    )
+</code></pre>
+<p><img src="/img/ai/1797328229272-49c3605e-e51f-49bc-acd0-3d29ed6247ab.png" alt=""></p>
+<h3>随机初始化Embedding矩阵</h3>
+<p>函数介绍np.random.randn()</p>
+<p>例如：生成一个 <strong>8 行 3 列</strong> 的矩阵</p>
+<p>np.random.randn(8, 3) </p>
+<p>代码</p>
+<pre><code class="language-python">import numpy as np
+
+vocab_size = 8
+
+embedding_dim = 3
+
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+) * 0.1 ## 把每个随机数乘 0.1
+
+
+print(embedding)
+</code></pre>
+<p>因为你的词表一共有8个Token，所以是8个Token乘3结果</p>
+<pre><code class="language-python">[[-0.22476161  0.05139908  0.09247888]
+ [ 0.24222875 -0.11200985  0.02462175]
+ [ 0.15716721 -0.02796183 -0.1067686 ]
+ [ 0.10817141  0.13379392  0.0982561 ]
+ [-0.1424991   0.01338351 -0.26867577]
+ [-0.16073357  0.01852541 -0.00354952]
+ [ 0.06454288  0.03081188 -0.03668439]
+ [ 0.02499307  0.00629992 -0.02795999]]
+</code></pre>
+<p><img src="/img/ai/1797328229468-335d38fe-744c-4fa5-b331-cc5e0c586160.png" alt=""></p>
+<h3>建立权重矩阵</h3>
+<p>为了让模型能够预测下一个词，我们再建立一个权重矩阵</p>
+<p>创建一个长度为 <code>vocab_size</code>，里面全部填 <code>0.0</code></p>
+<p>代码</p>
+<pre><code class="language-python">import numpy as np
+
+# 词表大小：一共有 8 个 Token
+vocab_size = 8
+
+# 每个 Token 对应的 Embedding 向量有 3 个数字
+embedding_dim = 3
+
+# 随机初始化权重矩阵 W
+W = np.random.randn(
+    embedding_dim,
+    vocab_size
+) * 0.1
+
+# 初始化偏置向量 b
+b = np.zeros(vocab_size)
+print(&quot;W&quot;,W)
+print(&quot;b&quot;,b)
+</code></pre>
+<p>看一下结果</p>
+<pre><code class="language-python">W [[ 0.07760694  0.16832993 -0.09722418 -0.08652724  0.09984297 -0.19257696
+     0.00400432  0.13565391]
+[ 0.02833833  0.05073967 -0.02495481 -0.21669418 -0.03819447  0.05815963
+0.00214669 -0.05916241]
+[-0.04209675  0.01159005  0.0917393  -0.01696815 -0.0529808  -0.05384906
+0.14965317 -0.1092363 ]]
+b [0. 0. 0. 0. 0. 0. 0. 0.]
+</code></pre>
+<p><img src="/img/ai/1797328229949-3deb620f-912a-43df-80aa-df36d940e8f8.png" alt=""></p>
+<p>w=如下：</p>
+<p><img src="/img/ai/1797328229868-eac3bdbc-bed3-40ef-b8d5-3a25056c7eef.png" alt=""></p>
+<p>b=[0. 0. 0. 0. 0. 0. 0. 0.]</p>
+<p>一共有 8 个，因为最终要预测8个Token</p>
+<h3>前向计算</h3>
+<p>都齐全了，下面可以输入内容了</p>
+<p>假设用户输入：我</p>
+<p>代码计算</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+
+word_to_id = {&#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3, &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7}
+
+id_to_word = {0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;, 4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;}
+
+vocab_size = 8
+
+embedding_dim = 3
+
+# 随机初始化 Embedding
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+) * 0.1
+
+
+word = &quot;我&quot;
+
+input_id = word_to_id[word]
+
+input_vector = embedding[input_id]
+
+print(&quot;Token：&quot;, word)
+print(&quot;TokenID：&quot;, input_id)
+print(&quot;Embedding：&quot;, input_vector)
+</code></pre>
+<p>Embedding值是：<code>[-0.0060238 0.24530145 -0.00281051]</code><img src="/img/ai/1797328229905-497d4434-a0a1-4fdc-b048-237a6a25c93d.png" alt=""></p>
+<h3>前向传播</h3>
+<p>代码</p>
+<p>下面的代码主要要理解logits = input_vector @ W + b</p>
+<p> input_vector @ W 这个代码就是叫我的向量和随机的矩阵相乘</p>
+<p>上面这个可以看上面说的矩阵乘法</p>
+<p> +b</p>
+<p>简单代码理解可以这样</p>
+<pre><code class="language-python">import numpy as np
+
+input_vector = np.array([1, 2, 3])
+W = np.array([
+    [1, 2],
+    [3, 4],
+    [5, 6]
+])
+b = np.array([0, 0])  # 长度为 2，匹配输出
+
+result = input_vector @ W + b
+print(result)
+</code></pre>
+<p>运行结果是</p>
+<p> [22 28]</p>
+<p><img src="/img/ai/1797328230227-394126e5-c3f0-4b82-ab0f-18acdc07181d.png" alt=""></p>
+<p>然后下面的代码会</p>
+<pre><code class="language-python">x = x - np.max(x) 
+大概意思如下：
+比如np.max([22 28])  这个是取里面最大的值是28
+然后x - np.max([22 28])  就是拿最大值（28）和里面的列表内容互减
+结果x的结果等于[-6, 0]
+</code></pre>
+<p>exp_x=np.exp(x)这个是上面说的自然数</p>
+<pre><code class="language-python">np.exp(1)=2.71828
+上面那个例子就是np.exp([-6, 0])结果等于[0.00247875,1]
+</code></pre>
+<p>然后在做exp_x / np.sum(exp_x) 可以简单看一下下面的代码和注释</p>
+<pre><code class="language-python">import numpy as np
+x = np.array([2, 1, 0])
+
+exp_x = np.exp(x) # 手算≈2.7x2,≈2.7x1,≈2.7x0结果是[≈7.3，≈2.7，1]
+probs = exp_x / np.sum(exp_x) # 手算就是7.3，≈2.7，1 加一起的总和和每个数相除
+print(probs)
+print(probs.sum())
+</code></pre>
+<p>运行结果</p>
+<p><img src="/img/ai/1797328230250-69efcce0-7573-4258-b05e-6e052ab679d0.png" alt=""></p>
+<p>下面实际代码测试</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+word_to_id = {&#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3, &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7}
+
+id_to_word = {0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;, 4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;}
+
+vocab_size = 8
+
+embedding_dim = 3
+
+# 随机初始化 Embedding
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+) * 0.1
+
+print(embedding)
+
+word = &quot;我&quot;
+
+input_id = word_to_id[word]
+
+input_vector = embedding[input_id]
+
+b = np.zeros(vocab_size)
+# 随机初始化权重矩阵 W
+W = np.random.randn(
+    embedding_dim,
+    vocab_size
+) * 0.1
+logits = input_vector @ W + b
+
+
+def softmax(x):
+    x = x - np.max(x) 
+
+    exp_x = np.exp(x)
+
+    return exp_x / np.sum(exp_x)
+
+
+probabilities = softmax(logits)
+
+print(&quot;预测概率：&quot;)
+
+for i, p in enumerate(probabilities):
+    print(f&quot;{id_to_word[i]} → {p:.2%}&quot;)
+target_id = word_to_id[&quot;喜欢&quot;]
+
+loss = -np.log(probabilities[target_id])
+
+print(&quot;正确答案：&quot;, id_to_word[target_id])
+print(&quot;正确答案概率：&quot;, probabilities[target_id])
+print(&quot;Loss：&quot;, loss)
+</code></pre>
+<p>看结果：不是很理想，因为当前，因为等还没有做训练</p>
+<p><img src="/img/ai/1797328230588-b3249bc3-f332-439d-88fe-064f2803aeac.png" alt=""></p>
+<h3>反向传播</h3>
+<p>介绍一下下面的代码主要看</p>
+<p> d_logits[target_id] -= 1  # 把正确答案对应的预测概率减去 1，得到每个预测分数对 Loss 的梯度</p>
+<p>假设模型预测出来的概率是：</p>
+<pre><code class="language-python">probabilities = [
+    0.10,  # 吃
+    0.40,  # 喜欢
+    0.12,  # 喝
+    0.08,  # 小明
+    0.10,  # 我
+    0.07,  # 牛奶
+    0.05,  # 苹果
+    0.08   # 香蕉
+]
+d_logits[target_id] -= 1 # 后结果就等于了如下：
+d_logits = [
+    0.10,
+    -0.60,
+    0.12,
+    0.08,
+    0.10,
+    0.07,
+    0.05,
+    0.08
+]
+里面的喜欢0.40变成了-0.60,
+</code></pre>
+<p>计算权重矩阵 W 的梯度：</p>
+<p> d_W = np.outer(input_vector, d_logits) # 计算权重矩阵 W 的梯度，确定 W 中每一个权重应该如何调整</p>
+<p><code>@</code>：对应位置相乘再相加，要求维度匹配</p>
+<p><code>np.outer()</code>：每个数字两两相乘，生成矩阵，不要求维度相同</p>
+<pre><code class="language-python">假设：
+input_vector = [1, 2, 3]
+d_logits = [0.1, -0.2]
+
+第一行：
+1 × 0.1 = 0.1
+1 × -0.2 = -0.2
+第二行：
+2 × 0.1 = 0.2
+2 × -0.2 = -0.4
+第三行：
+3 × 0.1 = 0.3
+3 × -0.2 = -0.6
+</code></pre>
+<p>看一下这个代码</p>
+<pre><code class="language-python">import numpy as np
+# 输入向量（长度为 3，对应 embedding_dim = 3）
+input_vector = [1, 2, 3]
+# 输出层梯度（长度为 2，对应 vocab_size = 2）
+d_logits = [0.1, -0.2]
+# 计算外积，得到形状为 (3, 2) 的梯度矩阵 d_W
+d_W = np.outer(input_vector, d_logits)
+
+print(&quot;d_W 的形状:&quot;, d_W.shape)
+print(&quot;d_W 的结果:\n&quot;, d_W)
+</code></pre>
+<p>运行结果</p>
+<pre><code class="language-python">d_W 的形状: (3, 2)
+d_W 的结果:
+[[ 0.1 -0.2]
+ [ 0.2 -0.4]
+ [ 0.3 -0.6]]
+</code></pre>
+<p><img src="/img/ai/1797328230684-02cceae5-12a8-4e72-a13e-b063aea1b038.png" alt=""></p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+word_to_id = {&#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3, &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7}
+
+id_to_word = {0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;, 4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;}
+
+vocab_size = 8
+
+embedding_dim = 3
+
+# 随机初始化 Embedding
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+) * 0.1
+
+print(embedding)
+
+word = &quot;我&quot;
+
+input_id = word_to_id[word]
+
+input_vector = embedding[input_id]
+
+b = np.zeros(vocab_size)
+# 随机初始化权重矩阵 W
+W = np.random.randn(
+    embedding_dim,
+    vocab_size
+) * 0.1
+logits = input_vector @ W + b
+
+
+def softmax(x):
+    x = x - np.max(x)
+
+    exp_x = np.exp(x)
+
+    return exp_x / np.sum(exp_x)
+
+
+probabilities = softmax(logits)
+print(&quot;预测概率：&quot;)
+for i, p in enumerate(probabilities):
+    print(f&quot;{id_to_word[i]} → {p}&quot;)
+target_id = word_to_id[&quot;喜欢&quot;]
+loss = -np.log(probabilities[target_id])
+
+
+d_logits = probabilities.copy()
+d_logits[target_id] -= 1
+
+d_W = np.outer(input_vector, d_logits)
+d_b = d_logits.copy()
+d_embedding = W @ d_logits
+</code></pre>
+<h3>梯度下降</h3>
+<table>
+<thead>
+<tr>
+<th align="left"><strong>代码</strong></th>
+<th align="left"><strong>大白话</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>W -= learning_rate * d_W</code></td>
+<td align="left">调整权重矩阵</td>
+</tr>
+<tr>
+<td align="left"><code>b -= learning_rate * d_b</code></td>
+<td align="left">调整偏置</td>
+</tr>
+<tr>
+<td align="left"><code>embedding[input_id] -= learning_rate * d_embedding</code></td>
+<td align="left">调整「我」这个词的向量</td>
+</tr>
+</tbody></table>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+word_to_id = {
+    &#39;吃&#39;: 0, &#39;喜欢&#39;: 1, &#39;喝&#39;: 2, &#39;小明&#39;: 3,
+    &#39;我&#39;: 4, &#39;牛奶&#39;: 5, &#39;苹果&#39;: 6, &#39;香蕉&#39;: 7
+}
+
+id_to_word = {
+    0: &#39;吃&#39;, 1: &#39;喜欢&#39;, 2: &#39;喝&#39;, 3: &#39;小明&#39;,
+    4: &#39;我&#39;, 5: &#39;牛奶&#39;, 6: &#39;苹果&#39;, 7: &#39;香蕉&#39;
+}
+
+vocab_size = 8
+embedding_dim = 3
+
+# 1. 生成训练数据
+training_data = []
+
+for text in texts:
+    token_ids = [word_to_id[word] for word in text]
+
+    for i in range(1, len(token_ids)):
+        x = token_ids[:i]
+        y = token_ids[i]
+
+        training_data.append((x, y))
+
+print(&quot;训练数据：&quot;)
+
+for x, y in training_data:
+    print(
+        [id_to_word[i] for i in x],
+        &quot;-&gt;&quot;,
+        id_to_word[y]
+    )
+
+# 初始化模型参数
+embedding = np.random.randn(
+    vocab_size, embedding_dim
+) * 0.1
+
+W = np.random.randn(
+    embedding_dim, vocab_size
+) * 0.1
+
+b = np.zeros(vocab_size)
+
+# Softmax
+def softmax(x):
+    x = x - np.max(x)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x)
+
+
+#  开始训练
+learning_rate = 0.1
+epochs = 1000
+
+for epoch in range(epochs):
+
+    total_loss = 0
+
+    for x, target_id in training_data:
+
+        # 前向传播
+
+        # 取出当前输入的所有词向量
+        input_vectors = embedding[x]
+
+        # 多个词向量求平均
+        input_vector = np.mean(input_vectors, axis=0)
+
+        # 计算预测分数
+        logits = input_vector @ W + b
+
+        # 转换为概率
+        probabilities = softmax(logits)
+
+        # 计算 Loss
+        loss = -np.log(probabilities[target_id] + 1e-12)
+        total_loss += loss
+
+        # 反向传播!!!!!!
+        d_logits = probabilities.copy()
+        d_logits[target_id] -= 1
+
+        # W 的梯度
+        d_W = np.outer(input_vector, d_logits)
+
+        # b 的梯度
+        d_b = d_logits.copy()
+
+        # 平均 Embedding 的梯度
+        d_embedding = W @ d_logits
+
+        # 因为输入词向量取了平均，
+        # 所以每个输入词分配 1/len(x) 的梯度
+        d_embedding = d_embedding / len(x)
+
+        # 梯度下降!!!!!!
+        W -= learning_rate * d_W
+
+        b -= learning_rate * d_b
+
+        # 更新当前输入中的每一个词向量
+        for word_id in x:
+            embedding[word_id] -= learning_rate * d_embedding
+
+    # 计算平均 Loss
+    average_loss = total_loss / len(training_data)
+
+    if (epoch + 1) % 100 == 0:
+        print(
+            f&quot;第 {epoch + 1} 轮，&quot;
+            f&quot;平均 Loss：{average_loss:.4f}&quot;
+        )
+
+
+# 训练完成，测试预测
+def predict(words):
+
+    # 将输入词转换成 ID
+    input_ids = [word_to_id[word] for word in words]
+
+    # 获取词向量并求平均
+    input_vector = np.mean(embedding[input_ids], axis=0)
+
+    # 前向传播
+    logits = input_vector @ W + b
+
+    probabilities = softmax(logits)
+
+    # 找到概率最大的词
+    predicted_id = np.argmax(probabilities)
+
+    print(&quot;\n输入：&quot;, words)
+    print(&quot;预测结果：&quot;, id_to_word[predicted_id])
+
+    print(&quot;\n各词预测概率：&quot;)	
+
+    for i, p in enumerate(probabilities):
+        print(f&quot;{id_to_word[i]} -&gt; {p:.4f}&quot;)
+predict([&quot;我&quot;])
+predict([&quot;我&quot;, &quot;喜欢&quot;])
+predict([&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;])
+predict([&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;])
+</code></pre>
+<h3>激活函数</h3>
+<p>神经网络里面的一道加工工序，负责决定计算出来的数字应该怎么处理</p>
+<p>比如假设模型输入我，经过Embedding和Linear计算后</p>
+<pre><code class="language-python">[-2, 3, -1, 4, 0.5]
+过激活函数会变成
+[0, 3, 0, 4, 0.5]
+</code></pre>
+<p>代码查看一下</p>
+<pre><code class="language-python">import numpy as np
+
+hidden_linear = [-2, 3, -1, 4, 0.5]
+
+hidden = np.maximum(0, hidden_linear)
+
+print(&quot;激活前：&quot;, hidden_linear)
+print(&quot;激活后：&quot;, hidden)
+</code></pre>
+<p>运行结果</p>
+<p><img src="/img/ai/1797390521265-212f3548-92cd-4e88-a199-d21ee070b483.png" alt=""></p>
+<h3>训练 1000 次（梯度下降）</h3>
+<p>代码</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;]
+]
+
+words = sorted(set(
+    word
+    for text in texts
+    for word in text
+))
+
+word_to_id = {
+    word: i
+    for i, word in enumerate(words)
+}
+
+id_to_word = {
+    i: word
+    for word, i in word_to_id.items()
+}
+
+vocab_size = len(words)
+
+print(&quot;词表：&quot;)
+print(word_to_id)
+print()
+
+training_data = []
+
+for text in texts:
+
+    token_ids = [
+        word_to_id[word]
+        for word in text
+    ]
+
+    for i in range(1, len(token_ids)):
+        # 输入
+        x = token_ids[:i]
+        # 正确答案
+        y = token_ids[i]
+        training_data.append((x, y))
+
+
+print(&quot;训练数据：&quot;)
+
+for x, y in training_data:
+
+    print(
+        [id_to_word[i] for i in x],
+        id_to_word[y]
+    )
+
+print()
+
+embedding_dim = 3
+
+embedding = np.random.randn(
+    vocab_size,
+    embedding_dim
+) * 0.1
+
+W = np.random.randn(
+    embedding_dim,
+    vocab_size
+) * 0.1
+
+b = np.zeros(vocab_size)
+
+
+def softmax(x):
+
+    x = x - np.max(x) # 取x里面最大的数
+
+    exp_x = np.exp(x)
+
+    return exp_x / np.sum(exp_x)
+
+learning_rate = 0.1
+
+epochs = 1000
+
+
+for epoch in range(epochs):
+
+    total_loss = 0
+    for x, y in training_data:
+        vectors = embedding[x]
+        # 多个 Token 的 Embedding 做平均
+        input_vector = np.mean(
+            vectors,
+            axis=0
+        )
+        logits = input_vector @ W + b
+        probabilities = softmax(logits)
+        loss = -np.log(
+            probabilities[y] + 1e-10
+        )
+
+
+        d_logits = probabilities.copy()
+
+        d_logits[y] -= 1
+
+        d_W = np.outer(
+            input_vector,
+            d_logits
+        )
+
+        d_b = d_logits
+
+        d_input = W @ d_logits
+
+        W -= learning_rate * d_W
+
+        b -= learning_rate * d_b
+
+
+        d_embedding = (
+            d_input / len(x)
+        )
+
+        for token_id in x:
+
+            embedding[token_id] -= (
+                learning_rate * d_embedding
+            )
+
+    if epoch % 100 == 0:
+
+        print(
+            f&quot;Epoch {epoch}, &quot;
+            f&quot;Loss: {total_loss:.4f}&quot;
+        )
+
+
+
+word = &quot;我&quot;
+input_id = word_to_id[word]
+# 获取“我”的 Embedding
+input_vector = embedding[input_id]
+
+
+# 重新预测
+logits = input_vector @ W + b
+probabilities = softmax(logits)
+
+print(&quot;\n输入：&quot;, word)
+print(&quot;\n预测概率：&quot;)
+for i, p in enumerate(probabilities):
+
+    print(
+        f&quot;{id_to_word[i]} → {p:.2%}&quot;
+    )
+
+prediction_id = np.argmax(
+    probabilities
+)
+
+prediction = id_to_word[
+prediction_id
+]
+
+print(&quot;\n模型预测的下一个词：&quot;)
+print(prediction)
+</code></pre>
+<p>看一下结果：</p>
+<p><img src="/img/ai/1797328231002-592bf6cb-8da5-442c-bf9b-39e7dcf03952.png" alt=""></p>
+<h2>Transformer原理</h2>
+<p>Transformer是一种基于Attention注意力机制的神经网络架构，是现代大语言模型的重要基础架构</p>
+<p>例如：</p>
+<p> 我 喜欢 吃 苹果</p>
+<p>模型在理解苹果时，需要知道它和：</p>
+<pre><code class="language-python">吃
+喜欢
+我
+</code></pre>
+<p>我们先了解一下三种架构</p>
+<h3>Transformer的三种经典架构</h3>
+<p>Transformer由Google在2017年提出（论文《Attention Is All You Need》），核心创新是 <strong>Self-Attention（自注意力机制）</strong>，取代了此前Seq2Seq模型中常用的RNN/LSTM结构</p>
+<ol>
+<li>Encoder-only</li>
+<li>Decoder-only</li>
+<li>Encoder-Decoder</li>
+</ol>
+<h4>1. Encoder-only</h4>
+<p>代表模型有BERT、RoBERTa、ALBERT</p>
+<p>BERT采用Encoder-only架构，能够同时利用Token左右两侧的上下文信息，因此具有较强的文本理解能力，更适合文本分类、实体识别、语义匹配等任务</p>
+<h4>2. Decoder-only</h4>
+<p>代表模型有GPT、LLaMA、Qwen</p>
+<p>GPT采用Decoder-only架构，通过因果自注意力（Causal Self-Attention），只能关注当前Token及其之前的内容，并通过预测下一个Token的方式逐步生成文本</p>
+<h4>3. Encoder-Decoder</h4>
+<p>代表模型有T5、BART</p>
+<p>T5采用Encoder-Decoder架构，由Encoder负责理解输入内容，再由Decoder根据Encoder提供的信息生成输出，因此适合翻译、摘要、问答等文本转换任务</p>
+<p>其中T5更强调将不同任务统一成Text-to-Text（文本到文本）的形式</p>
+<h3>Self-Attention（自注意力机制）</h3>
+<h4>为什么要用Attention？</h4>
+<p>在传统RNN中，模型按顺序读取单词，距离越远的词越难建立联系，例如：</p>
+<p> 小明 昨天 在 公园 里 遇到 了 他 的 小学 同学</p>
+<p>要让模型理解“同学”和“小明”的关系，RNN需要经过很多步，信息容易丢失</p>
+<p>而Self-Attention可以让任意两个位置的词直接建立联系，不管它们隔得多远</p>
+<h4>Self-Attention的计算过程</h4>
+<p>假设输入序列：<code>我 喜欢 吃 苹果</code></p>
+<h5>第一步：生成Q、K、V</h5>
+<p>对于每个Token，通过三个不同的权重矩阵生成三个向量：</p>
+<ul>
+<li><strong>Q（Query，查询）</strong>：我要找什么</li>
+<li><strong>K（Key，键）</strong>：我有什么</li>
+<li><strong>V（Value，值）</strong>：我的实际内容是什么</li>
+</ul>
+<pre><code class="language-python">输入 Embedding：X = [x₁, x₂, x₃, x₄]
+
+Q = X · W_Q    # 每个 Token 生成一个 Query
+K = X · W_K    # 每个 Token 生成一个 Key  
+V = X · W_V    # 每个 Token 生成一个 Value
+</code></pre>
+<p>简单记忆：<strong>Q是“问题”，K是“标签”，V是“内容”</strong></p>
+<h5>第二步：计算注意力分数</h5>
+<p>以吃为例，它会使用自己的 Query，与我、喜欢、吃、苹果的Key分别计算相关性，从而决定应该从哪些Token中获取更多信息，实际上，序列中的每个 Token 都会执行这一过程</p>
+<pre><code class="language-plain">分数 = Q(吃) · K(我)ᵀ
+ 分数 = Q(吃) · K(喜欢)ᵀ
+ 分数 = Q(吃) · K(吃)ᵀ
+ 分数 = Q(吃) · K(苹果)ᵀ
+</code></pre>
+<h5>第三步：Softmax归一化</h5>
+<p>把分数转成概率（总和为1）：</p>
+<p> attention_weights = softmax(分数 / √d_k)</p>
+<p>除以√d_k是为了防止点积随维度增大而过大，避免softmax进入梯度极小的区域</p>
+<h5>第四步：加权求和</h5>
+<pre><code class="language-python">output(吃) = attention_weights(我) · V(我) 
++ attention_weights(喜欢) · V(喜欢) 
++ attention_weights(吃) · V(吃) 
++ attention_weights(苹果) · V(苹果)
+</code></pre>
+<p>这样，“吃”这个词的最终表示，就融合了整个句子的信息，尤其关注了“苹果”</p>
+<h4>代码演示：简化版Self-Attention</h4>
+<pre><code class="language-python">import numpy as np
+
+def softmax(x):
+    x = x - np.max(x, axis=-1, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=-1, keepdims=True)
+
+# 假设有 4 个 Token，每个 Embedding 维度为 3
+X = np.random.randn(4, 3)  # [我, 喜欢, 吃, 苹果]
+
+# 初始化 Q、K、V 权重（实际训练中会学习）
+d_k = 3
+W_Q = np.random.randn(3, d_k) * 0.1
+W_K = np.random.randn(3, d_k) * 0.1
+W_V = np.random.randn(3, d_k) * 0.1
+
+# 计算 Q、K、V
+Q = X @ W_Q  # (4, 3)
+K = X @ W_K  # (4, 3)
+V = X @ W_V  # (4, 3)
+
+# 计算注意力分数
+scores = Q @ K.T / np.sqrt(d_k)  # (4, 4)
+print(&quot;注意力分数（归一化前）：\n&quot;, scores)
+
+# Softmax 得到注意力权重
+attention_weights = softmax(scores)  # (4, 4)
+print(&quot;\n注意力权重：\n&quot;, attention_weights)
+
+# 加权求和得到输出
+output = attention_weights @ V  # (4, 3)
+print(&quot;\nSelf-Attention 输出：\n&quot;, output)
+</code></pre>
+<p><img src="/img/ai/1797328230989-cbf9e469-883e-4f98-bb79-93adc42f971f.png" alt=""></p>
+<hr>
+<h3>Multi-Head Attention（多头注意力）</h3>
+<p>Transformer实际使用的是Multi-Head Attention，而不是单一的自注意力</p>
+<h4>为什么需要多头？</h4>
+<p>单头注意力可能只关注一种关系，但语言中有很多种关系：</p>
+<ul>
+<li>“吃” 关注 “苹果”（吃什么）</li>
+<li>“吃” 关注 “我”（谁吃）</li>
+<li>“吃” 关注 “喜欢”（情绪）</li>
+</ul>
+<p>多头注意力用多组Q、K、V，让模型同时关注不同类型的关系</p>
+<h4>多头注意力计算</h4>
+<pre><code class="language-python">import numpy as np
+
+def softmax(x):
+    x = x - np.max(x, axis=-1, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=-1, keepdims=True)
+
+class MultiHeadAttention:
+    def __init__(self, d_model, num_heads):
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+
+        # 每个头有自己的 Q、K、V 权重
+        self.W_Q = np.random.randn(num_heads, d_model, self.d_k) * 0.1
+        self.W_K = np.random.randn(num_heads, d_model, self.d_k) * 0.1
+        self.W_V = np.random.randn(num_heads, d_model, self.d_k) * 0.1
+        self.W_O = np.random.randn(d_model, d_model) * 0.1
+
+    def forward(self, X):
+        # X: (seq_len, d_model)
+        seq_len, d_model = X.shape
+
+        # 每个头独立计算
+        head_outputs = []
+        for h in range(self.num_heads):
+            Q = X @ self.W_Q[h]  # (seq_len, d_k)
+            K = X @ self.W_K[h]  # (seq_len, d_k)
+            V = X @ self.W_V[h]  # (seq_len, d_k)
+
+            scores = Q @ K.T / np.sqrt(self.d_k)
+            attention_weights = softmax(scores)
+            head_output = attention_weights @ V
+            head_outputs.append(head_output)
+
+        # 拼接所有头的输出
+        concat = np.concatenate(head_outputs, axis=-1)  # (seq_len, d_model)
+        output = concat @ self.W_O  # (seq_len, d_model)
+        return output
+
+# 使用示例
+d_model = 8
+num_heads = 2
+X = np.random.randn(4, d_model)  # 4 个 Token，每个 8 维
+
+mha = MultiHeadAttention(d_model, num_heads)
+output = mha.forward(X)
+print(&quot;Multi-Head Attention 输出形状：&quot;, output.shape)
+</code></pre>
+<p><img src="/img/ai/1797328231096-d4a33a4d-e0fe-4e22-84f6-be5f93cd345b.png" alt=""></p>
+<hr>
+<h3>Positional Encoding（位置编码）</h3>
+<h4>为什么需要位置编码？</h4>
+<p>Self-Attention本身并不知道Token在序列中的绝对位置：</p>
+<pre><code class="language-python">我 喜欢 吃 苹果
+苹果 吃 喜欢 我
+</code></pre>
+<p>虽然包含相同的Token但顺序不同，语义也完全不同</p>
+<p>因此，Transformer 需要额外向 Token 表示中加入位置信息</p>
+<p>让模型知道： </p>
+<ul>
+<li>我在第1个位置 </li>
+<li>喜欢在第2个位置</li>
+<li>吃在第3个位置 </li>
+<li>苹果在第 4 个位置</li>
+</ul>
+<h4>位置编码公式</h4>
+<p>使用正弦和余弦函数：</p>
+<pre><code class="language-python">PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
+PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
+</code></pre>
+<ul>
+<li><code>pos</code>：位置索引（0, 1, 2, ...）</li>
+<li><code>i</code>：维度索引</li>
+<li><code>d_model</code>：Embedding维度</li>
+</ul>
+<p><img src="/img/ai/1797328231492-8e07e28d-6ac8-4248-8cf4-3ba47de02918.png" alt=""></p>
+<h4>Transformer完整结构（Decoder-Only）</h4>
+<p>以GPT为代表的Decoder-Only架构：</p>
+<p><img src="/img/ai/1797328231526-cd24e6e6-b294-494b-84d6-28dcb15d0448.png" alt=""></p>
+<h3>因果编码（Causal Mask）</h3>
+<h4>为什么有这个东西</h4>
+<p>这个在训练大模型的时候很有用，你输入一句话123456。他在训练的时候看不到后面的内容被遮盖了这个遮盖就是因果掩码。</p>
+<p>他训练是这样的会并行计算，通过1计算预测后面的2，在通过12预测下面的3, 然后在通过123预测后面的4。他真的答案是看不见的，通过预测后面的内容然后对比答案来判断大模型的准确度</p>
+<p>这个他是通过并行计算的，不是一个一个下来算的，是一下子算出来</p>
+<table>
+<thead>
+<tr>
+<th align="left"><strong>当前位置 \ 可见</strong></th>
+<th align="left"><strong>1</strong></th>
+<th align="left"><strong>2</strong></th>
+<th align="left"><strong>3</strong></th>
+<th align="left"><strong>4</strong></th>
+<th align="left"><strong>5</strong></th>
+<th align="left"><strong>6</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">预测 1</td>
+<td align="left">✅</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+</tr>
+<tr>
+<td align="left">预测 2</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+</tr>
+<tr>
+<td align="left">预测 3</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+</tr>
+<tr>
+<td align="left">预测 4</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">❌</td>
+<td align="left">❌</td>
+</tr>
+<tr>
+<td align="left">预测 5</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">❌</td>
+</tr>
+<tr>
+<td align="left">预测 6</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+<td align="left">✅</td>
+</tr>
+</tbody></table>
+<h4>因果编码</h4>
+<p>Decoder-Only在预测时不能看到未来的词：</p>
+<pre><code class="language-python">预测 &quot;吃&quot; 时：只能看到 &quot;我 喜欢&quot;
+预测 &quot;苹果&quot; 时：只能看到 &quot;我 喜欢 吃&quot;
+</code></pre>
+<p>实现方式是在Attention分数中，把未来的位置设为 <code>-inf</code>：</p>
+<pre><code class="language-python">import numpy as np
+
+def causal_mask(seq_len):
+    &quot;&quot;&quot;生成因果掩码矩阵&quot;&quot;&quot;
+    mask = np.triu(np.ones((seq_len, seq_len)), k=1)  # 上三角为 1
+    mask = mask * -1e9  # 把 1 变成 -inf
+    return mask
+
+seq_len = 4
+mask = causal_mask(seq_len)
+print(&quot;因果掩码（-inf 表示该位置被遮挡）：\n&quot;, mask)
+</code></pre>
+<p><img src="/img/ai/1797328231604-4a7b5a32-7f1a-4ece-b159-3dce1de0f2ee.png" alt=""></p>
+<h3>梯度消失</h3>
+<p>梯度消失是指在神经网络反向传播过程中，梯度（导数）在逐层传递时不断被乘小，越往前的层梯度越接近于 0，导致这些层的参数几乎无法更新，学不动</p>
+<h3>梯度爆炸</h3>
+<p>梯度爆炸是指反向传播过程中，梯度在逐层传递时不断被乘大，越往前的层梯度数值越大（指数级增长）</p>
+<h3>残差连接</h3>
+<p>没有残差的做法：你把原文彻底重写一遍，交上去。万一你改砸了，原文也找不回来了，整篇废掉</p>
+<p>有残差的做法：你在原文基础上只做小修改，最后交的是原文 + 你的修改。就算你改得不好，原文还在，最差也就是没改好，不至于全毁</p>
+<p>运行公式</p>
+<p> y = x + F(x) = [1.1, 1.8, 3.3]</p>
+<p>代码演示</p>
+<pre><code class="language-python">import numpy as np
+
+# 原声（输入）x
+x = np.array([1.0, 2.0, 3.0])
+
+W = np.array([0.1, -0.1, 0.1])
+b = np.array([0.0, 0.0, 0.0])
+F_x = x * W + b
+
+
+y = x + F_x # 残差连接：原声 + 效果
+
+print(&quot;原声 x     =&quot;, x)
+print(&quot;效果 F(x)  =&quot;, F_x)
+print(&quot;残差输出 y =&quot;, y)
+</code></pre>
+<p><img src="/img/ai/1797328231690-f291aa17-75d6-449c-9d6c-2a73856141d1.png" alt=""></p>
+<h3>层归一化（LayerNorm）</h3>
+<p>层归一化就是把每个词的向量重新调整一下比例让数值别太大也别太小，整整齐齐地送进下一层</p>
+<p>例如：一个班考了 5 门课，小明考了</p>
+<p> [90, 85, 95, 88, 92] # 分数</p>
+<p>但换个班可能题目难，大家才考 </p>
+<p> [30, 25, 35, 28, 32] # 分数</p>
+<p>归一化后每门课变成 <code>[0, -1.4, 1.4, -0.6, 0.6]</code> 左右</p>
+<p>对每个词的向量做的就是这件事：减去平均值，除以标准差，把向量拉成均值 0、方差1的标准形状</p>
+<h3>过拟合</h3>
+<p>大概意思就是不能叫大模型学的太强了</p>
+<p><img src="/img/ai/1797328231733-832c6d40-bb3b-43ef-b749-1e0a5dbaf7dc.png" alt=""></p>
+<p>比如在训练的时候给的数据</p>
+<pre><code class="language-plain">1 + 1 = 2
+ 2 + 2 = 4
+ 3 + 3 = 6
+</code></pre>
+<p>但是我输入1加1他就可能会识别不错出来比如要输入1 + 1他才能理解</p>
+<p>代码演示</p>
+<pre><code class="language-python">import numpy as np
+
+train = [
+    (&quot;1 + 1&quot;, &quot;2&quot;),
+    (&quot;2 + 2&quot;, &quot;4&quot;),
+    (&quot;3 + 3&quot;, &quot;6&quot;),
+]
+def featurize(s):
+    chars = list(&quot;0123456789 +=&quot;)
+    return np.array([s.count(c) for c in chars], dtype=float)
+
+X_train = np.array([featurize(inp) for inp, _ in train])
+y_train = np.array([int(out) for _, out in train])
+
+# 训练一个最简单的线性模型：y = X @ w + b
+w = np.random.randn(X_train.shape[1]) * 0.01
+b = 0.0
+lr = 0.01
+
+for epoch in range(2000):
+    pred = X_train @ w + b
+    err = pred - y_train
+    w -= lr * (X_train.T @ err) / len(X_train)
+    b -= lr * err.mean()
+
+test = [&quot;1+1&quot;, &quot;2+2&quot;, &quot;3+3&quot;]
+X_test = np.array([featurize(s) for s in test])
+print(&quot;测试集预测没空格：&quot;, np.round(X_test @ w + b, 2))
+</code></pre>
+<p><img src="/img/ai/1797328232116-480e5da5-362e-4d47-a223-3c567f8f55a1.png" alt=""></p>
+<h3>FFN（前馈网络）</h3>
+<p>就是在我们输入的内容做了一遍运行了。在通过FFN在做一遍总结</p>
+<p><img src="/img/ai/1797328232171-cebc8bdb-a53a-4e65-9586-38b4049aa492.png" alt=""></p>
+<p>比如我们正常输入帮我写一个首诗</p>
+<p>方便理解下面是AI写的一个代码测试有FFN和没有的区别</p>
+<pre><code class="language-python">import numpy as np
+np.random.seed(42)
+
+poems = [
+    [&quot;春&quot;, &quot;风&quot;, &quot;吹&quot;, &quot;绿&quot;, &quot;柳&quot;],
+    [&quot;夏&quot;, &quot;雨&quot;, &quot;打&quot;, &quot;湿&quot;, &quot;荷&quot;],
+    [&quot;秋&quot;, &quot;月&quot;, &quot;照&quot;, &quot;亮&quot;, &quot;窗&quot;],
+    [&quot;冬&quot;, &quot;雪&quot;, &quot;覆&quot;, &quot;白&quot;, &quot;山&quot;],
+]
+
+words = sorted(set(w for p in poems for w in p))
+word_to_id = {w: i for i, w in enumerate(words)}
+id_to_word = {i: w for w, i in word_to_id.items()}
+V = len(words)
+D = 8             
+D_FF = 32
+
+data = []
+for p in poems:
+    ids = [word_to_id[w] for w in p]
+    for i in range(1, len(ids)):
+        data.append((ids[:i], ids[i]))
+
+emb = np.random.randn(V, D) * 0.1
+
+def softmax(x):
+    x = x - x.max()
+    e = np.exp(x)
+    return e / e.sum()
+
+def make_model(use_ffn):
+    W_out = np.random.randn(D, V) * 0.1
+    b_out = np.zeros(V)
+    if use_ffn:
+        W1 = np.random.randn(D, D_FF) * 0.1
+        b1 = np.zeros(D_FF)
+        W2 = np.random.randn(D_FF, D) * 0.1
+        b2 = np.zeros(D)
+    else:
+        W1 = b1 = W2 = b2 = None
+    return W_out, b_out, W1, b1, W2, b2
+
+def forward(x_ids, params, use_ffn):
+    W_out, b_out, W1, b1, W2, b2 = params
+    h = np.mean(emb[x_ids], axis=0)
+    if use_ffn:
+        h = np.maximum(0, h @ W1 + b1)
+        h = h @ W2 + b2
+    logits = h @ W_out + b_out
+    return h, softmax(logits)
+
+def train(use_ffn, epochs=2000, lr=0.1):
+    params = make_model(use_ffn)
+    W_out, b_out, W1, b1, W2, b2 = params
+    for _ in range(epochs):
+        for x_ids, y in data:
+            h, p = forward(x_ids, params, use_ffn)
+            d_logits = p.copy()
+            d_logits[y] -= 1
+
+            d_W_out = np.outer(h, d_logits)
+            d_h = W_out @ d_logits
+
+            if use_ffn:
+                # FFN 反向（ReLU）
+                d_pre = d_h * (h &gt; 0)
+                d_W2 = np.outer(np.maximum(0, np.mean(emb[x_ids],0) @ W1 + b1), d_h)
+                d_b2 = d_h
+                h_pre = np.maximum(0, np.mean(emb[x_ids],0) @ W1 + b1)
+                d_W1 = np.outer(np.mean(emb[x_ids],0), d_pre)
+                d_b1 = d_pre
+                W1 -= lr * d_W1; b1 -= lr * d_b1
+                W2 -= lr * d_W2; b2 -= lr * d_b2
+                d_h_emb = W1 @ d_pre
+            else:
+                d_h_emb = d_h
+
+            W_out -= lr * d_W_out
+            b_out -= lr * d_logits
+            d_emb = d_h_emb / len(x_ids)
+            for tid in x_ids:
+                emb[tid] -= lr * d_emb
+    return params
+
+def predict_poem(params, use_ffn, start, steps=4):
+    ids = [word_to_id[start]]
+    for _ in range(steps):
+        _, p = forward(ids, params, use_ffn)
+        nxt = int(np.argmax(p))
+        ids.append(nxt)
+    return &quot;&quot;.join(id_to_word[i] for i in ids)
+
+for use_ffn in [False, True]:
+    np.random.seed(42)
+    emb = np.random.randn(V, D) * 0.1
+    params = train(use_ffn)
+    tag = &quot;有FFN&quot; if use_ffn else &quot;无FFN&quot;
+    print(f&quot;\n【{tag}】&quot;)
+    for start in [&quot;春&quot;, &quot;夏&quot;, &quot;秋&quot;, &quot;冬&quot;]:
+        print(f&quot; 以&#39;{start}&#39;开头 → {predict_poem(params, use_ffn, start)}&quot;)
+</code></pre>
+<p>运行结果</p>
+<pre><code class="language-python">【无FFN】
+以&#39;春&#39;开头 → 春风绿柳柳
+以&#39;夏&#39;开头 → 夏雨打湿荷
+以&#39;秋&#39;开头 → 秋月照亮窗
+以&#39;冬&#39;开头 → 冬雪覆白山
+
+【有FFN】
+以&#39;春&#39;开头 → 春风绿柳绿
+以&#39;夏&#39;开头 → 夏雨打湿荷
+以&#39;秋&#39;开头 → 秋月照亮窗
+以&#39;冬&#39;开头 → 冬雪覆白山]()
+</code></pre>
+<p>可以看见输出的内容更好</p>
+<h3>训练过程回顾（结合Transformer）</h3>
+<p>回到你之前的小模型训练，如果用Transformer，流程是：</p>
+<p><img src="/img/ai/1797328232333-548f7acd-7ab2-4d98-8ae2-e3612057c9b8.png" alt=""></p>
+<p>训练完成后，输入“我”，模型能预测出“喜欢”</p>
+<h3>三种架构对比总结</h3>
+<table>
+<thead>
+<tr>
+<th align="left"><strong>架构</strong></th>
+<th align="left"><strong>代表模型</strong></th>
+<th align="left"><strong>注意力方式</strong></th>
+<th align="left"><strong>主要用途</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left">Encoder-Only</td>
+<td align="left">BERT、RoBERTa</td>
+<td align="left">双向注意力（能看到前后文）</td>
+<td align="left">文本理解、分类、实体识别</td>
+</tr>
+<tr>
+<td align="left">Decoder-Only</td>
+<td align="left">GPT、LLaMA、Qwen</td>
+<td align="left">因果注意力（只能看前文）</td>
+<td align="left">文本生成、对话、代码生成</td>
+</tr>
+<tr>
+<td align="left">Encoder-Decoder</td>
+<td align="left">T5、BART</td>
+<td align="left">Encoder双向理解 + Decoder因果生成</td>
+<td align="left">翻译、摘要、问答</td>
+</tr>
+</tbody></table>
+<h3>完整训练示例</h3>
+<p>极简版Transformer预测下一个词</p>
+<pre><code class="language-python">import numpy as np
+
+texts = [
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;香蕉&quot;],
+    [&quot;我&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;吃&quot;, &quot;苹果&quot;],
+    [&quot;小明&quot;, &quot;喜欢&quot;, &quot;喝&quot;, &quot;牛奶&quot;],
+]
+
+words = sorted(set(w for text in texts for w in text))
+word_to_id = {w: i for i, w in enumerate(words)}
+id_to_word = {i: w for w, i in word_to_id.items()}
+vocab_size = len(words)
+
+d_model = 8
+learning_rate = 0.05
+epochs = 1500
+
+np.random.seed(42)
+W_embed = np.random.randn(vocab_size, d_model) * 0.1
+W_Q = np.random.randn(d_model, d_model) * 0.1
+W_K = np.random.randn(d_model, d_model) * 0.1
+W_V = np.random.randn(d_model, d_model) * 0.1
+W_out = np.random.randn(d_model, vocab_size) * 0.1
+b_out = np.zeros(vocab_size)
+
+
+def softmax(x):
+    x = x - np.max(x, axis=-1, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=-1, keepdims=True)
+
+
+def forward(x_ids):
+    X = W_embed[x_ids]
+    Q = X @ W_Q
+    K = X @ W_K
+    V = X @ W_V
+    scores = Q @ K.T / np.sqrt(d_model)
+    attn = softmax(scores)
+    attn_out = attn @ V
+    last = attn_out[-1]
+    logits = last @ W_out + b_out
+    return softmax(logits)
+
+
+def train():
+    global W_embed, W_Q, W_K, W_V, W_out, b_out
+
+    training_data = []
+    for text in texts:
+        ids = [word_to_id[w] for w in text]
+        for i in range(1, len(ids)):
+            training_data.append((ids[:i], ids[i]))
+
+    for epoch in range(epochs):
+        total_loss = 0
+        for x_ids, y_id in training_data:
+            seq_len = len(x_ids)
+            X = W_embed[x_ids]
+            Q = X @ W_Q
+            K = X @ W_K
+            V = X @ W_V
+            scores = Q @ K.T / np.sqrt(d_model)
+            attn = softmax(scores)
+            attn_out = attn @ V
+            last = attn_out[-1]
+            logits = last @ W_out + b_out
+            probs = softmax(logits)
+            loss = -np.log(probs[y_id] + 1e-10)
+            total_loss += loss
+
+            d_logits = probs.copy()
+            d_logits[y_id] -= 1
+            d_W_out = np.outer(last, d_logits)
+            d_b_out = d_logits
+            d_last = W_out @ d_logits
+
+            d_attn = np.zeros((seq_len, seq_len))
+            d_attn[-1] = V @ d_last
+            d_V = np.outer(attn[-1], d_last)
+
+            d_scores = np.zeros_like(scores)
+            d_scores[-1] = attn[-1] * (d_attn[-1] - np.dot(d_attn[-1], attn[-1]))
+
+            d_q_last = d_scores[-1] @ K / np.sqrt(d_model)
+            d_K = np.outer(d_scores[-1], Q[-1]) / np.sqrt(d_model)
+
+            d_W_Q = np.outer(X[-1], d_q_last)
+            d_W_K = X.T @ d_K
+            d_W_V = X.T @ d_V
+
+            d_X = np.zeros_like(X)
+            d_X += d_K @ W_K.T
+            d_X += d_V @ W_V.T
+            d_X[-1] += W_Q @ d_q_last
+
+            d_W_embed = np.zeros_like(W_embed)
+            for i, tok in enumerate(x_ids):
+                d_W_embed[tok] += d_X[i]
+
+            W_embed -= learning_rate * d_W_embed
+            W_Q -= learning_rate * d_W_Q
+             W_K -= learning_rate * d_W_K
+             W_V -= learning_rate * d_W_V
+             W_out -= learning_rate * d_W_out
+             b_out -= learning_rate * d_b_out
+ 
+         if epoch % 150 == 0:
+             print(f&quot;Epoch {epoch}, Loss: {total_loss:.4f}&quot;)
+ 
+ 
+ def predict(text):
+     ids = [word_to_id[w] for w in text.split()]
+     probs = forward(ids)
+     return id_to_word[int(np.argmax(probs))], probs
+ 
+ 
+ def show(text):
+     pred, probs = predict(text)
+     top = np.argsort(probs)[::-1][:3]
+     top_str = &quot;, &quot;.join(f&quot;{id_to_word[i]}{probs[i]*100:.1f}%&quot; for i in top)
+     print(f&quot;{text} -&gt; {pred}   [{top_str}]&quot;)
+ 
+ 
+ if __name__ == &quot;__main__&quot;:
+     print(&quot;训练前:&quot;)
+     show(&quot;我&quot;)
+     show(&quot;我 喜欢&quot;)
+     show(&quot;小明 喜欢&quot;)
+     print()
+ 
+     print(&quot;训练中:&quot;)
+     train()
+     print()
+ 
+     print(&quot;训练后:&quot;)
+     show(&quot;我&quot;)
+     show(&quot;我 喜欢&quot;)
+     show(&quot;我 喜欢 吃&quot;)
+     show(&quot;我 喜欢 喝&quot;)
+     show(&quot;小明 喜欢&quot;)
+     show(&quot;小明 喜欢 喝&quot;)
+</code></pre>
+<p><img src="/img/ai/1797328232468-19df0b2f-c86f-49c7-bb0d-6394d8f713e7.png" alt=""></p>
+<h3>MoE（混合专家）</h3>
+<h3>KV Cache</h3>
+<p>QK推算出来的内容保持起来简单理解就是存储的上下文内容</p>
+</div>
+<a class="btn" href="/#/p/0c62bqj0vp">在完整博客中阅读（目录、搜索、主题）</a>
+</article>
+<footer>© Cetrp · CC BY-NC-SA 4.0</footer>
+</div>
+<script src="/js/mindmap.js" defer></script>
+</body>
+</html>
